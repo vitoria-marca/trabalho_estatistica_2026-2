@@ -60,13 +60,59 @@ ui <- navbarPage(
              p(textOutput("q5_info")),
              tableOutput("q5_tab"),
              plotOutput("q5_hist", height = "400px"),
-             uiOutput("q5_class")
+             uiOutput("q5_class"),
+             
+             hr(),
+             h2("Parte 2"),
+             h3("Exercício 1: Verificação da Suposição de Normalidade"),
+             p("Com base nos coeficientes de assimetria e curtose e nos gráficos abaixo, não é razoável supor distribuição normal para nenhuma das variáveis contínuas:"),
+             tags$ul(
+               tags$li(strong("X (Transferência):"), " Embora mesocúrtica (curtose = 0,09), apresenta assimetria positiva moderada (0,54) e comportamento multimodal pela mistura de tarefas e armazenamentos."),
+               tags$li(strong("Y (Consumo CPU):"), " Apesar de aproximadamente simétrica (0,23), é platicúrtica (-0,77) e bimodal devido à diferença entre execuções com e sem co-processamento."),
+               tags$li(strong("Z (Eficiência Memória):"), " Apresenta assimetria positiva (0,56) e achatamento platicúrtico (-0,78), concentrando-se em valores baixos (4% a 7%)."),
+               tags$li(strong("W (Tempo):"), " Forte assimetria positiva (1,41) e dispersão extrema (CV = 95,76%), com cauda longa à direita puxada por execuções lentas sem aceleração.")
+             ),
+             plotOutput("p2_q1_plots", height = "800px"),
+             
+             hr(),
+             h3("Exercício 2: Intervalos de Confiança (95%) para a Média Populacional"),
+             tableOutput("p2_q2_tab"),
+             tags$ul(
+               tags$li(strong("X:"), " Com 95% de confiança, a verdadeira média populacional da taxa de transferência está entre 3,68 GB/s e 4,73 GB/s."),
+               tags$li(strong("Y:"), " Com 95% de confiança, a verdadeira média populacional do consumo de processamento está entre 54,02% e 63,41%."),
+               tags$li(strong("Z:"), " Com 95% de confiança, a verdadeira média populacional da eficiência de memória está entre 7,74% e 9,08%."),
+               tags$li(strong("W:"), " Com 95% de confiança, a verdadeira média populacional do tempo total de processamento está entre 115,56 s e 179,19 s."),
+               tags$li(strong("Adequação da metodologia:"), " Embora as variáveis não sejam normais na população, o uso da distribuição t de Student (gl = 77) é adequado pelo Teorema Central do Limite (n = 78 > 30). Ressalva-se apenas que, para W, a forte assimetria e os outliers ampliam a margem de erro (±31,82 s).")
+             ),
+             
+             hr(),
+             h3("Exercício 3: Comparação de Médias Marginais (ML Training - Consumo de Processamento)"),
+             h4("a) Níveis das Colunas: 16 vs. 32 Núcleos (IC 99%)"),
+             tableOutput("p2_q3a_tab"),
+             tags$ul(
+               tags$li("Com 99% de confiança, o intervalo [-10,10% ; 69,20%] contém a verdadeira diferença entre as médias populacionais de consumo de CPU (16 menos 32 núcleos)."),
+               tags$li("Como o valor zero pertence ao intervalo, não há evidência estatística de diferença significativa entre as médias marginais dos dois níveis."),
+               tags$li("Considerações: o teste F confirma homogeneidade de variâncias (p = 0,96), mas os tamanhos amostrais reduzidos (n1 = 12, n2 = 8), o nível de confiança elevado (99%) e o fator de confusão co-processamento (E) geram grande dispersão interna e um intervalo amplo (risco de Erro Tipo II).")
+             ),
+             h4("b) Níveis das Linhas: SATA SSD vs. NVMe PCIe 5.0 (Teste t, α = 5%)"),
+             tableOutput("p2_q3b_tab"),
+             tags$ul(
+               tags$li("Hipóteses: H0: μ_SATA - μ_PCIe5 = 0 vs. HA: μ_SATA - μ_PCIe5 ≠ 0 (bilateral, α = 0,05)."),
+               tags$li("Como |t| = 0,36 < t_crítico = 2,11 (p-valor = 0,7236 > 0,05), não rejeitamos H0. Não há evidência estatística de diferença entre o consumo médio de CPU nos dois armazenamentos."),
+               tags$li("Considerações: apesar de atendidas a independência e a igualdade de variâncias (teste F, p = 0,99), a presença de execuções com e sem aceleração (E) nos subgrupos aumenta a variabilidade (s ≈ 33%) e compromete a normalidade dentro das amostras.")
+             )
            )
   ),
   
   tabPanel("Base de Dados",
            fluidPage(
              DTOutput("tabela_dados")
+           )
+  ),
+  
+  tabPanel("Códigos",
+           fluidPage(
+             verbatimTextOutput("codigo_r")
            )
   )
 )
@@ -77,6 +123,12 @@ server <- function(input, output, session) {
   # aba 2 _ dataset
   output$tabela_dados <- renderDT({
     datatable(dados, rownames = FALSE, options = list(pageLength = 25))
+  })
+  
+  # aba 3 _ codigos
+  output$codigo_r <- renderText({
+    arq <- if (file.exists("app.R")) "app.R" else "app_2.R"
+    paste(readLines(arq, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   })
   
   # questão 1
@@ -192,6 +244,77 @@ server <- function(input, output, session) {
     a3 <- calc_momentos(res_q5()$z)["a3"]
     p(strong(paste0("Classificação: Assimétrica Positiva (a3 = ", fmt(a3), "). ")), "O gráfico apresenta cauda alongada para a direita, indicando concentração nas primeiras classes.")
   })
+  ######## PARTE 2
+  # questao 1
+  output$p2_q1_plots <- renderPlot({
+    vars <- c("X" = "Taxa de Transferência (GB/s)", "Y" = "Consumo de Processamento (%)", "Z" = "Eficiência de Memória (%)", "W" = "Tempo Total (s)")
+    par(mfrow = c(4, 2), mar = c(4, 4, 2.5, 1))
+    for (v in names(vars)) {
+      x <- dados[[v]]
+      hist(x, probability = TRUE, col = "lightblue", border = "white", main = paste("Histograma -", v), xlab = vars[v], ylab = "Densidade")
+      curve(dnorm(x, mean = mean(dados[[v]]), sd = sd(dados[[v]])), col = "red", lwd = 2, add = TRUE)
+    }
+  })
+  
+  # questao 2
+  output$p2_q2_tab <- renderTable({
+    vars <- c("X" = "GB/s", "Y" = "%", "Z" = "%", "W" = "s")
+    do.call(rbind, lapply(names(vars), function(v) {
+      x <- dados[[v]]
+      ic <- t.test(x, conf.level = 0.95)$conf.int
+      me <- (ic[2] - ic[1]) / 2
+      data.frame(
+        "Variável" = v,
+        "Unidade" = vars[v],
+        "Média" = fmt(mean(x)),
+        "Desvio Padrão" = fmt(sd(x)),
+        "Margem de Erro" = fmt(me),
+        "Limite Inferior" = fmt(ic[1]),
+        "Limite Superior" = fmt(ic[2]),
+        check.names = FALSE
+      )
+    }))
+  }, striped = TRUE, bordered = TRUE)
+  
+  # exercicio 3
+  output$p2_q3a_tab <- renderTable({
+    ml <- subset(dados, A == "ML Training")
+    x1 <- ml$Y[ml$B == 16]
+    x2 <- ml$Y[ml$B == 32]
+    tt <- t.test(x1, x2, var.equal = TRUE, conf.level = 0.99)
+    diff <- mean(x1) - mean(x2)
+    me <- (tt$conf.int[2] - tt$conf.int[1]) / 2
+    data.frame(
+      "Comparação" = "16 vs. 32 Núcleos",
+      "Média 1 (n=12)" = paste0(fmt(mean(x1)), "%"),
+      "Média 2 (n=8)" = paste0(fmt(mean(x2)), "%"),
+      "Diferença" = paste0(fmt(diff), "%"),
+      "gl" = tt$parameter,
+      "Margem de Erro" = paste0(fmt(me), "%"),
+      "IC 99% [LI ; LS]" = paste0("[", fmt(tt$conf.int[1]), "% ; ", fmt(tt$conf.int[2]), "%]"),
+      check.names = FALSE
+    )
+  }, striped = TRUE, bordered = TRUE)
+  
+  output$p2_q3b_tab <- renderTable({
+    ml <- subset(dados, A == "ML Training")
+    y1 <- ml$Y[ml$D == "SATA SSD"]
+    y2 <- ml$Y[ml$D == "NVMe PCIe5"]
+    tt <- t.test(y1, y2, var.equal = TRUE, conf.level = 0.95)
+    t_crit <- qt(0.975, df = tt$parameter)
+    data.frame(
+      "Comparação" = "SATA SSD vs. NVMe PCIe5",
+      "Média 1 (n=11)" = paste0(fmt(mean(y1)), "%"),
+      "Média 2 (n=8)" = paste0(fmt(mean(y2)), "%"),
+      "Diferença" = paste0(fmt(mean(y1) - mean(y2)), "%"),
+      "gl" = tt$parameter,
+      "t Calculado" = fmt(tt$statistic),
+      "t Crítico" = fmt(t_crit),
+      "p-valor" = fmt(tt$p.value, 4),
+      "Decisão (α=5%)" = ifelse(tt$p.value < 0.05, "Rejeita H0", "Não rejeita H0"),
+      check.names = FALSE
+    )
+  }, striped = TRUE, bordered = TRUE)
 }
 
 shinyApp(ui, server)
